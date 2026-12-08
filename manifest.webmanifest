@@ -1,0 +1,16 @@
+{
+  "name": "JARVIS · Jordan Paysage TP 33",
+  "short_name": "JARVIS",
+  "description": "Assistant de gestion de Jordan Paysage TP 33",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#143528",
+  "theme_color": "#143528",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

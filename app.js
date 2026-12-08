@@ -441,6 +441,13 @@ const NEVER = ['Ta boîte mail (aucun accès depuis le logiciel)', 'Tes mots de 
 function exposed() {
   return { never: NEVER, sources: SOURCES.map(([k, label]) => { const v = load(k); return { label, count: Array.isArray(v) ? v.length : k === 'suivi' ? Object.keys(v || {}).length : v?.items?.length || 0 }; }) };
 }
+// Fichier complet pour passer les données sur le téléphone. Le mot de passe local (auth) n'en fait jamais partie.
+const PHONE_KEYS = ['clients', 'devis', 'chantiers', 'prospects', 'mailLog', 'mailQueue', 'nuit', 'exclusions', 'renalto', 'settings', 'suivi', 'factures'];
+function exportAll() {
+  const data = {};
+  for (const k of PHONE_KEYS) { const v = load(k); if (v) data[k] = v; }
+  return { jarvis: 1, exportedAt: new Date().toISOString(), data };
+}
 function exportContact(email) {
   const e = String(email || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return null;
@@ -450,7 +457,7 @@ function exportContact(email) {
   return { contact: e, exportedAt: new Date().toISOString(), data };
 }
 
-return { NEVER, exposed, exportContact };
+return { NEVER, exposed, PHONE_KEYS, exportAll, exportContact };
 })();
 
 const M_assistant = (() => {
@@ -573,7 +580,7 @@ const { mask } = M_mask;
 const { freeDays } = M_recap;
 const { importSends, markReply, nextWave, validateWave, stats } = M_campaign;
 const { ask, events, recapText, briefData } = M_assistant;
-const { exposed, exportContact } = M_privacy;
+const { exposed, exportContact, exportAll } = M_privacy;
 const { overlaps, recurring } = M_planning;
 const { importRenalto, renaltoSummary, saveSuivi } = M_renalto;
 
@@ -598,6 +605,7 @@ function handle(method, p, body = {}) {
   const r = p.match(/^\/api\/prospection\/(\w+)\/reply$/);
   if (r && method === 'POST') return out(200, markReply(r[1], body.outcome));
   if (p === '/api/exposed' && method === 'GET') return out(200, exposed());
+  if (p === '/api/export-all' && method === 'POST') return out(200, exportAll());
   if (p === '/api/export' && method === 'POST') { const r = exportContact(body.email); return r ? out(200, r) : out(400, { error: 'adresse e-mail invalide' }); }
   if (p === '/api/contrats' && method === 'POST') {
     const list = load('chantiers'); const r = recurring(list, body);
@@ -647,9 +655,10 @@ function importData(bundle) {
   const d = bundle.data; const added = {};
   for (const k of ['clients', 'devis', 'chantiers', 'prospects', 'mailLog', 'mailQueue', 'nuit', 'factures']) {
     if (!Array.isArray(d[k]) || !d[k].length) continue;
-    const list = load(k); const key = (x) => x.id || x.number || JSON.stringify(x); const seen = new Set(list.map(key));
-    const fresh = d[k].filter((x) => !seen.has(key(x)));
-    save(k, [...list, ...fresh]); added[k] = fresh.length;
+    const list = load(k); const key = (x) => x.id || x.number || JSON.stringify(x); const here = new Map(list.map((x) => [key(x), x]));
+    const fresh = d[k].filter((x) => !here.has(key(x)));
+    for (const x of d[k]) if (here.has(key(x))) here.set(key(x), { ...x, ...here.get(key(x)) });
+    save(k, [...list.map((x) => here.get(key(x))), ...fresh]); added[k] = fresh.length;
   }
   if (Array.isArray(d.exclusions)) save('exclusions', [...new Set([...load('exclusions'), ...d.exclusions])]);
   if (d.suivi) save('suivi', { ...d.suivi, ...load('suivi') });
@@ -1031,6 +1040,16 @@ function importCard() {
     }) }, icon('plus'), 'Importer'))));
 }
 
+/* ---------- PC : préparer le fichier pour le téléphone ---------- */
+function phoneFileCard() {
+  return card('Mettre à jour le téléphone', null, body(h('p', { style: 'margin-top:0' }, 'Crée le fichier « jarvis-telephone.json » dans Téléchargements. Passe-le au téléphone, puis Réglages > Importer.'),
+    h('button', { class: 'green', onclick: guard(async () => {
+      const r = await api('/api/export-all', {});
+      const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(r)], { type: 'application/json' })), download: 'jarvis-telephone.json' });
+      document.body.append(a); a.click(); a.remove(); toast('Fichier prêt dans Téléchargements.');
+    }) }, icon('file'), 'Préparer le fichier')));
+}
+
 /* ---------- Réglages ---------- */
 async function vReglages() {
   const s = (await api('/api/status')).settings; const x = await api('/api/exposed').catch(() => null);
@@ -1038,7 +1057,7 @@ async function vReglages() {
   return h('div', { class: 'grid' }, head('Réglages', 'Affichage et sécurité.'),
     card('Affichage', h('span', { class: 'state ok' }, full() ? 'Complet' : 'Simple'), body(h('p', { style: 'margin-top:0' }, full() ? 'Tout est affiché.' : 'Les options rarement utiles sont masquées. Rien n’est supprimé.'),
       h('button', { class: 'green', onclick: () => { store.set('jarvis-tout', full() ? '0' : '1'); route(); } }, full() ? 'Revenir au mode simple' : 'Tout afficher'))),
-    full() ? privacyCard(x) : null, window.JARVIS_CLOUD ? migrateCard() : null, window.JARVIS_PHONE ? importCard() : null,
+    full() ? privacyCard(x) : null, window.JARVIS_CLOUD ? migrateCard() : null, window.JARVIS_PHONE ? importCard() : window.JARVIS_CLOUD ? null : phoneFileCard(),
     card('Arrêt d\'urgence des mails', s.killSwitch ? h('span', { class: 'state danger' }, 'Actif') : h('span', { class: 'state ok' }, 'Inactif'), body(
       h('p', { style: 'margin-top:0' }, s.killSwitch ? 'Plus aucun mail ne part tant que l\'arrêt est actif.' : 'Coupe tous les envois automatiques en un clic.'),
       h('button', { class: s.killSwitch ? 'green' : 'danger', onclick: guard(async () => { await api('/api/kill', { on: !s.killSwitch }); toast(s.killSwitch ? 'Envois réactivés.' : 'Arrêt d\'urgence activé.'); route(); }) }, icon('power'), s.killSwitch ? 'Relâcher l\'arrêt' : 'Tout arrêter maintenant'))),
